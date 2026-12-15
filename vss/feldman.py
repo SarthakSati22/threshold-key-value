@@ -31,18 +31,36 @@ def deal(secret: int, k: int, n: int, grp: Group) -> Tuple[List[shamir.Share], C
 
 def expected_public_share(i: int, commitments: Sequence[int], grp: Group) -> int:
     """prod_j C_j^{i^j} = g^{f(i)}: the public 'image' of party i's share."""
-    acc, power = 1, 1  # power = i^j mod q
+    # Every C_j has order q, so C_j^(i^j) = C_j^(i^j mod q). We keep the exponent
+    # unreduced on purpose: i^j is tiny (i <= 255, j < k), which makes each pow()
+    # several times faster than with a full 2047-bit exponent.
+    acc, power = 1, 1  # power = i^j
     for c in commitments:
         acc = acc * pow(c, power, grp.p) % grp.p
-        power = power * i % grp.q
+        power *= i
     return acc
+
+
+_checked: set = set()
+
+
+def commitments_valid(commitments: Sequence[int], grp: Group) -> bool:
+    """Every C_j must lie in the order-q subgroup (blocks small-subgroup tricks).
+    The result is cached, so a list of commitments is checked once, not per share."""
+    key = (grp.p, tuple(commitments))
+    if key in _checked:
+        return True
+    ok = all(0 < c < grp.p and pow(c, grp.q, grp.p) == 1 for c in commitments)
+    if ok:
+        _checked.add(key)
+    return ok
 
 
 def verify_share(i: int, s: int, commitments: Sequence[int], grp: Group) -> bool:
     if not (1 <= i < grp.q and 0 <= s < grp.q):
         return False
-    if not all(0 < c < grp.p and pow(c, grp.q, grp.p) == 1 for c in commitments):
-        return False  # commitments must lie in the order-q subgroup
+    if not commitments_valid(commitments, grp):
+        return False
     return pow(grp.g, s, grp.p) == expected_public_share(i, commitments, grp)
 
 
